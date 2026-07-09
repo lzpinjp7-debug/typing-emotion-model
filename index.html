@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<!-- saved from url=(0121)file:///Users/liuzhipeng/Documents/Codex/2026-07-09/files-mentioned-by-the-user-doctype/outputs/typing-emotion-model.html -->
+<html lang="ja"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>タイピング感情モデル v0.4 — 多言語 IME 対応</title>
+<style>
+  :root{
+    --bg:#f5f5f2;
+    --panel:#ffffff;
+    --ink:#161616;
+    --muted:#747474;
+    --line:#d8d8d3;
+    --accent:#ff6b2c;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",
+      "Noto Sans CJK SC","Noto Sans CJK JP","Hiragino Sans",
+      "Yu Gothic UI","Microsoft YaHei",sans-serif;
+  }
+  main{max-width:3300px;margin:0 auto;padding:36px 24px 64px}
+  .topbar{
+    display:flex;justify-content:space-between;gap:16px;align-items:flex-start;
+    margin-bottom:22px;
+  }
+  h1{font-size:22px;line-height:1.2;margin:0 0 8px;font-weight:760}
+  .sub{margin:0;color:var(--muted);font-size:13px;line-height:1.55}
+  .status{
+    display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;
+  }
+  .badge{
+    border:1px solid var(--line);background:var(--panel);border-radius:999px;
+    padding:6px 10px;font-size:12px;white-space:nowrap;
+  }
+  .badge.active{border-color:var(--accent)}
+  .grid{
+    display:block;
+  }
+  .panel{
+    background:var(--panel);border:1px solid var(--line);border-radius:14px;
+    padding:18px;
+  }
+  .tracePanel{
+    min-height:100%;
+  }
+  .label{
+    display:flex;justify-content:space-between;gap:12px;
+    margin-bottom:10px;font-size:12px;color:var(--muted);
+  }
+  #output{
+    position:relative;min-height:498px;line-height:1.55;overflow-wrap:anywhere;
+    white-space:pre-wrap;
+    outline:0;
+    caret-color:var(--accent);
+  }
+  .char{
+    display:inline-block;
+    position:relative;
+    transform-origin:50% 65%;
+    transition:opacity .12s ease;
+    z-index:1;
+  }
+  .char.question{
+    animation:questionPop .22s ease both;
+  }
+  .char.deleted{
+    text-decoration-line:line-through;
+    text-decoration-style:solid;
+    opacity:.3;
+    pointer-events:none;
+    z-index:0;
+  }
+  .char.deleted.question{animation:none}
+  .char.space{min-width:.3em}
+  @keyframes questionPop{
+    from{opacity:0;transform:translateY(-.25em) scale(.65) rotate(var(--rotate))}
+    to{opacity:1;transform:translateY(0) scale(1) rotate(var(--rotate))}
+  }
+  .legend{
+    margin-top:18px;display:grid;grid-template-columns:repeat(5,1fr);gap:8px;
+  }
+  .legend div{
+    border-top:1px solid var(--line);padding-top:8px;
+    font-size:12px;line-height:1.45;color:var(--muted);
+  }
+  .debug{
+    margin-top:18px;background:var(--panel);border:1px solid var(--line);
+    border-radius:14px;padding:14px 18px;
+  }
+  .debug strong{font-size:12px}
+  #log{
+    margin:7px 0 0;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;
+    color:var(--muted);white-space:pre-wrap;
+  }
+  button{
+    appearance:none;border:1px solid var(--line);background:var(--panel);
+    color:var(--ink);border-radius:999px;padding:7px 11px;cursor:pointer;
+  }
+  button:hover{border-color:#aaa}
+  @media (max-width:760px){
+    .legend{grid-template-columns:1fr 1fr}
+    .topbar{flex-direction:column}
+    .status{justify-content:flex-start}
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="topbar">
+    <div>
+      <h1>タイピング感情モデル v0.4</h1>
+      <p class="sub">英語直接入力 + 中国語 / 日本語 IME 変換対応プロトタイプ</p>
+    </div>
+    <div class="status">
+      <span class="badge" id="langBadge">Language: —</span>
+      <span class="badge" id="imeBadge">IME: idle</span>
+      <button id="clearBtn" type="button">クリア</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <section class="panel tracePanel">
+      <div class="label">
+        <span>感情の痕跡</span>
+        <span>削除は痕跡として残る；IME 候補選択は削除として扱わない</span>
+      </div>
+      <div id="output" contenteditable="true" spellcheck="false" aria-label="タイピング入力" aria-live="polite"></div>
+    </section>
+  </div>
+
+  <div class="legend">
+    <div><b>高速入力</b><br>2 秒以内に続けて入力すると、1 字ごとに +3px</div>
+    <div><b>長押し</b><br>キーの自動リピートでは拡大しない</div>
+    <div><b>長い間</b><br>1.5 秒を超えると文字が傾く</div>
+    <div><b>疑問符</b><br>ランダムに 1-10 個、順番に出現</div>
+    <div><b>削除</b><br>元の位置に残り、透明度 30%</div>
+  </div>
+  <section class="debug">
+    <strong>モデル状態</strong>
+    <pre id="log">cleared
+committed: ""
+model items: 0 · active: 0
+composition key intervals: []</pre>
+  </section>
+</main>
+
+<script>
+(() => {
+  "use strict";
+
+  const output = document.getElementById("output");
+  const input = output;
+  const langBadge = document.getElementById("langBadge");
+  const imeBadge = document.getElementById("imeBadge");
+  const log = document.getElementById("log");
+  const clearBtn = document.getElementById("clearBtn");
+
+  // ---------- Core model ----------
+  let model = [];
+  let committedText = "";
+
+  // IME state: Chinese / Japanese composition must not mutate the model
+  // until the candidate is finally committed.
+  let isComposing = false;
+  let imeCommitPending = false;
+  let imeTimer = null;
+
+  // Timing state
+  let lastCommitTime = performance.now();
+  let lastKeyTime = null;
+  let latestKeyDelta = null;
+  let latestCommitToKeyDelta = null;
+  let compositionStartDelta = null;
+  let latestKeyWasAutoRepeat = false;
+  let compositionKeyDeltas = [];
+  let caretOffset = 0;
+  let compositionStartCaret = 0;
+
+  // Prevent one physical key from being counted twice.
+  const CONTROL_KEYS = new Set([
+    "Shift","Control","Alt","Meta","CapsLock","Tab",
+    "ArrowLeft","ArrowRight","ArrowUp","ArrowDown",
+    "Home","End","PageUp","PageDown","Escape"
+  ]);
+
+  // ---------- Unicode helpers ----------
+  const toChars = (text) => Array.from(text);
+
+  function detectLanguage(text){
+    // Browser JavaScript cannot reliably reveal which IME is active.
+    // Script detection is reliable; Han-only Chinese vs Japanese is inherently ambiguous.
+    const hasKana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text);
+    const hasHan = /\p{Script=Han}/u.test(text);
+    const hasLatin = /\p{Script=Latin}/u.test(text);
+
+    if(hasKana) return "日本語";
+    if(hasHan && !hasKana) return "中文 / 漢字";
+    if(hasLatin && !hasHan && !hasKana) return "English";
+    if(hasLatin || hasHan || hasKana) return "Mixed";
+    return "—";
+  }
+
+  function getActiveModelIndices(){
+    const indices = [];
+    model.forEach((item, index) => {
+      if(!item.deleted) indices.push(index);
+    });
+    return indices;
+  }
+
+  function countActiveBeforeChild(childLimit){
+    let count = 0;
+    const children = Array.from(output.childNodes);
+
+    for(let i = 0; i < childLimit; i++){
+      const child = children[i];
+      if(
+        child &&
+        child.nodeType === Node.ELEMENT_NODE &&
+        child.classList.contains("char") &&
+        !child.classList.contains("deleted")
+      ){
+        count++;
+      }
+    }
+
+    return count;
+  }
+
+  function caretOffsetFromPoint(node, offset){
+    if(!output.contains(node)) return caretOffset;
+
+    if(node === output){
+      return countActiveBeforeChild(offset);
+    }
+
+    const span = node.nodeType === Node.ELEMENT_NODE
+      ? node.closest(".char")
+      : node.parentElement?.closest(".char");
+
+    if(!span) return caretOffset;
+
+    const children = Array.from(output.childNodes);
+    let count = countActiveBeforeChild(children.indexOf(span));
+
+    if(!span.classList.contains("deleted") && offset > 0){
+      count++;
+    }
+
+    return count;
+  }
+
+  function getSelectionOffsets(){
+    const selection = window.getSelection();
+    if(!selection || selection.rangeCount === 0){
+      return {start:caretOffset, end:caretOffset};
+    }
+
+    const range = selection.getRangeAt(0);
+    const start = caretOffsetFromPoint(range.startContainer, range.startOffset);
+    const end = caretOffsetFromPoint(range.endContainer, range.endOffset);
+
+    return {
+      start:Math.min(start, end),
+      end:Math.max(start, end)
+    };
+  }
+
+  function setCaretToOffset(offset){
+    const activeIndices = getActiveModelIndices();
+    caretOffset = clamp(offset, 0, activeIndices.length);
+
+    const selection = window.getSelection();
+    if(!selection) return;
+
+    const range = document.createRange();
+    const targetModelIndex = activeIndices[caretOffset];
+
+    if(targetModelIndex !== undefined){
+      const target = output.querySelector(`[data-model-index="${targetModelIndex}"]`);
+      if(target){
+        range.setStartBefore(target);
+      }else{
+        range.selectNodeContents(output);
+        range.collapse(false);
+      }
+    }else{
+      range.selectNodeContents(output);
+      range.collapse(false);
+    }
+
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  // Longest common prefix + suffix diff.
+  // Unlike v0.3, this does not assume every edit happens at the end,
+  // and does not infer deletion merely from string length.
+  function diffText(oldText, newText){
+    const oldChars = toChars(oldText);
+    const newChars = toChars(newText);
+
+    let start = 0;
+    while(
+      start < oldChars.length &&
+      start < newChars.length &&
+      oldChars[start] === newChars[start]
+    ){
+      start++;
+    }
+
+    let oldEnd = oldChars.length - 1;
+    let newEnd = newChars.length - 1;
+
+    while(
+      oldEnd >= start &&
+      newEnd >= start &&
+      oldChars[oldEnd] === newChars[newEnd]
+    ){
+      oldEnd--;
+      newEnd--;
+    }
+
+    return {
+      start,
+      removed: oldChars.slice(start, oldEnd + 1),
+      added: newChars.slice(start, newEnd + 1)
+    };
+  }
+
+  // ---------- Emotion mapping ----------
+  const CONTINUOUS_INPUT_LIMIT = 2000;
+  const MIN_FONT_SIZE = 15;
+  const MAX_FONT_SIZE = 100;
+  const FONT_SIZE_STEP = 3;
+  const EXCLAMATION_MIN_SIZE = 30;
+  const EXCLAMATION_MAX_SIZE = 300;
+  const EXCLAMATION_SIZE_STEP = 10;
+  const QUESTION_MIN_COUNT = 1;
+  const QUESTION_MAX_COUNT = 10;
+  const QUESTION_MIN_SIZE = 10;
+  const QUESTION_MAX_SIZE = 30;
+  const QUESTION_SPACING_EM = -0.06;
+  const BASE_SPACING_EM = 0.08;
+  const ROTATION_RESET_LIMIT = 1500;
+  let currentFontSize = MIN_FONT_SIZE;
+
+  function median(values){
+    if(!values.length) return null;
+    const a = [...values].sort((x,y) => x-y);
+    const mid = Math.floor(a.length / 2);
+    return a.length % 2 ? a[mid] : (a[mid-1] + a[mid]) / 2;
+  }
+
+  function chooseDelta({imeCommit=false} = {}){
+    // For Chinese/Japanese, use the median physical-key interval collected
+    // during composition, so a whole converted word does not look "slow"
+    // merely because the user spent time choosing a candidate.
+    if(imeCommit){
+      const d = median(compositionKeyDeltas);
+      if(Number.isFinite(d)) return d;
+    }
+
+    if(Number.isFinite(latestKeyDelta)) return latestKeyDelta;
+
+    const now = performance.now();
+    return Math.max(0, now - lastCommitTime);
+  }
+
+  function clamp(value, min, max){
+    return Math.min(max, Math.max(min, value));
+  }
+
+  function nextFontSize(pauseDelta, sequenceOffset, hasPreviousCharacter, autoRepeat){
+    const isFirstInRun = sequenceOffset === 0 && !hasPreviousCharacter;
+
+    if(isFirstInRun || pauseDelta > CONTINUOUS_INPUT_LIMIT){
+      currentFontSize = MIN_FONT_SIZE;
+    }else if(pauseDelta <= CONTINUOUS_INPUT_LIMIT && !autoRepeat){
+      currentFontSize = clamp(currentFontSize + FONT_SIZE_STEP, MIN_FONT_SIZE, MAX_FONT_SIZE);
+    }
+
+    return currentFontSize;
+  }
+
+  function isExclamation(char){
+    return char === "!" || char === "！";
+  }
+
+  function isQuestionMark(char){
+    return char === "?" || char === "？";
+  }
+
+  function randomInt(min, max){
+    return min + Math.floor(Math.random() * (max - min + 1));
+  }
+
+  function randomSteppedSize(min, max, step){
+    const steps = Math.floor((max - min) / step);
+    return min + Math.floor(Math.random() * (steps + 1)) * step;
+  }
+
+  function expandQuestionMarks(text){
+    return toChars(text).map((char) => {
+      if(!isQuestionMark(char)) return char;
+      return char.repeat(randomInt(QUESTION_MIN_COUNT, QUESTION_MAX_COUNT));
+    }).join("");
+  }
+
+  function getActiveText(){
+    return model
+      .filter(item => !item.deleted)
+      .map(item => item.char)
+      .join("");
+  }
+
+  function getEditableTextFromDom(){
+    let text = "";
+
+    output.childNodes.forEach((node) => {
+      if(node.nodeType === Node.TEXT_NODE){
+        text += node.textContent || "";
+        return;
+      }
+
+      if(
+        node.nodeType === Node.ELEMENT_NODE &&
+        node.classList.contains("char") &&
+        !node.classList.contains("deleted")
+      ){
+        text += node.textContent || "";
+      }
+    });
+
+    return text;
+  }
+
+  function styleFromDelta(char, delta, pauseDelta, index, sequenceOffset, hasPreviousCharacter, autoRepeat){
+    const size = isExclamation(char)
+      ? randomSteppedSize(EXCLAMATION_MIN_SIZE, EXCLAMATION_MAX_SIZE, EXCLAMATION_SIZE_STEP)
+      : isQuestionMark(char)
+        ? randomInt(QUESTION_MIN_SIZE, QUESTION_MAX_SIZE)
+      : nextFontSize(pauseDelta, sequenceOffset, hasPreviousCharacter, autoRepeat);
+    const sizeProgress = clamp((size - MIN_FONT_SIZE) / (MAX_FONT_SIZE - MIN_FONT_SIZE), 0, 1);
+    const weight = 350 + sizeProgress * 550;
+
+    const rotationDelta = pauseDelta <= ROTATION_RESET_LIMIT ? 0 : pauseDelta;
+    const waitSteps = Math.floor(rotationDelta / 500);
+    const direction = index % 2 === 0 ? 1 : -1;
+    const rotate = direction * Math.min(180, waitSteps * 15);
+    const spacingMultiplier = Math.min(10, 1 + Math.floor(pauseDelta / 200));
+
+    return {
+      size,
+      weight:Math.round(weight),
+      rotate,
+      spacing: isQuestionMark(char) ? QUESTION_SPACING_EM : BASE_SPACING_EM * spacingMultiplier,
+      questionDelay: isQuestionMark(char) ? sequenceOffset * 45 : 0
+    };
+  }
+
+  function makeItem(char, delta, pauseDelta, source, index, sequenceOffset, hasPreviousCharacter, autoRepeat){
+    return {
+      char,
+      deleted:false,
+      source,
+      language:detectLanguage(char),
+      delta:Math.round(delta),
+      ...styleFromDelta(char, delta, pauseDelta, index, sequenceOffset, hasPreviousCharacter, autoRepeat)
+    };
+  }
+
+  // ---------- Edit application ----------
+  function applyChange(newText, meta = {}){
+    if(newText === committedText){
+      updateStatus(meta.reason || "no change");
+      return;
+    }
+
+    const change = diffText(committedText, newText);
+    const activeIndices = getActiveModelIndices();
+    const hadActiveText = activeIndices.length > 0;
+    const now = performance.now();
+    const delta = chooseDelta(meta);
+    const rawPauseDelta = Number.isFinite(meta.pauseDelta) ? meta.pauseDelta : delta;
+    const pauseDelta = hadActiveText ? rawPauseDelta : 0;
+    const autoRepeat = Boolean(meta.autoRepeat);
+
+    // 1) Mark only the genuinely replaced/deleted committed range as deleted.
+    // During IME composition, interim pinyin / romaji / kana never entered
+    // committedText, so candidate conversion cannot be mistaken for deletion.
+    for(let i = 0; i < change.removed.length; i++){
+      const activePos = change.start + i;
+      const modelIndex = activeIndices[activePos];
+      if(modelIndex !== undefined){
+        const item = model[modelIndex];
+        item.deleted = true;
+      }
+    }
+
+    // 2) Insert new committed characters at the actual change position.
+    // Keep deleted traces at their original position.
+    let insertAt;
+    const refreshedActive = getActiveModelIndices();
+
+    if(change.start < refreshedActive.length){
+      insertAt = refreshedActive[change.start];
+    }else{
+      insertAt = model.length;
+    }
+
+    const source = meta.imeCommit ? "ime" : (meta.inputType || "direct");
+
+    const newItems = change.added.map((ch, offset) =>
+      makeItem(
+        ch,
+        delta,
+        pauseDelta,
+        source,
+        insertAt + offset,
+        offset,
+        hadActiveText || offset > 0,
+        autoRepeat
+      )
+    );
+    model.splice(insertAt, 0, ...newItems);
+
+    committedText = newText;
+    lastCommitTime = now;
+    latestKeyDelta = null;
+    latestCommitToKeyDelta = null;
+    compositionStartDelta = null;
+    latestKeyWasAutoRepeat = false;
+
+    render();
+    setCaretToOffset(Number.isFinite(meta.caretOffset)
+      ? meta.caretOffset
+      : change.start + change.added.length);
+    updateStatus(
+      `${meta.imeCommit ? "IME commit" : "direct edit"} · ` +
+      `+${change.added.length} / -${change.removed.length}`
+    );
+  }
+
+  // ---------- Rendering ----------
+  function makeSpan(item, index){
+    const span = document.createElement("span");
+    span.className = "char" + (item.deleted ? " deleted" : "");
+    if(isQuestionMark(item.char)) span.classList.add("question");
+    span.dataset.modelIndex = String(index);
+    if(item.char === " ") span.classList.add("space");
+
+    span.textContent = item.char;
+    span.style.fontSize = item.size + "px";
+    span.style.fontWeight = String(item.weight);
+    span.style.marginRight = item.spacing + "em";
+    span.style.setProperty("--rotate", `${item.rotate}deg`);
+    span.style.transform = `rotate(${item.rotate}deg)`;
+    span.style.animationDelay = item.questionDelay + "ms";
+    span.title =
+      `${item.language} · ${item.source} · ${item.delta}ms` +
+      (item.deleted ? " · deleted" : "");
+
+    return span;
+  }
+
+  function render(){
+    const fragment = document.createDocumentFragment();
+
+    model.forEach((item, index) => {
+      fragment.appendChild(makeSpan(item, index));
+    });
+
+    output.replaceChildren(fragment);
+    langBadge.textContent = "Language: " + detectLanguage(committedText);
+  }
+
+  function updateStatus(message){
+    imeBadge.textContent = isComposing
+      ? "IME: composing"
+      : imeCommitPending
+        ? "IME: committing"
+        : "IME: idle";
+
+    imeBadge.classList.toggle("active", isComposing || imeCommitPending);
+
+    log.textContent =
+      `${message}\n` +
+      `committed: ${JSON.stringify(committedText)}\n` +
+      `model items: ${model.length} · active: ${getActiveModelIndices().length}\n` +
+      `composition key intervals: [${compositionKeyDeltas.map(v=>Math.round(v)).join(", ")}]`;
+  }
+
+  output.addEventListener("click", () => {
+    input.focus();
+    requestAnimationFrame(() => {
+      caretOffset = getSelectionOffsets().end;
+    });
+  });
+
+  // ---------- Physical key timing ----------
+  input.addEventListener("keydown", (event) => {
+    if(CONTROL_KEYS.has(event.key)) return;
+
+    const now = performance.now();
+    latestCommitToKeyDelta = Math.max(0, now - lastCommitTime);
+    latestKeyWasAutoRepeat = event.repeat;
+
+    if(lastKeyTime !== null){
+      const d = now - lastKeyTime;
+      // Ignore absurd gaps here; long pauses are still captured by commit timing
+      // when there is no useful key interval.
+      if(d >= 0 && d < 10000){
+        latestKeyDelta = d;
+        if(isComposing || event.isComposing){
+          compositionKeyDeltas.push(d);
+          if(compositionKeyDeltas.length > 24){
+            compositionKeyDeltas.shift();
+          }
+        }
+      }
+    }
+    lastKeyTime = now;
+  });
+
+  function replaceActiveRange(start, end, text, meta = {}){
+    const chars = toChars(committedText);
+    const expandedText = expandQuestionMarks(text);
+    const addedLength = toChars(expandedText).length;
+    const newText =
+      chars.slice(0, start).join("") +
+      expandedText +
+      chars.slice(end).join("");
+
+    applyChange(newText, {
+      ...meta,
+      caretOffset:start + addedLength
+    });
+  }
+
+  input.addEventListener("beforeinput", (event) => {
+    if(
+      isComposing ||
+      event.isComposing ||
+      event.inputType === "insertCompositionText" ||
+      event.inputType === "deleteCompositionText"
+    ){
+      return;
+    }
+
+    const selection = getSelectionOffsets();
+    let {start, end} = selection;
+    const meta = {
+      imeCommit:false,
+      inputType:event.inputType || "input",
+      pauseDelta:latestCommitToKeyDelta,
+      autoRepeat:latestKeyWasAutoRepeat
+    };
+
+    if(event.inputType === "insertText"){
+      event.preventDefault();
+      replaceActiveRange(start, end, event.data || "", meta);
+      return;
+    }
+
+    if(event.inputType === "insertParagraph" || event.inputType === "insertLineBreak"){
+      event.preventDefault();
+      replaceActiveRange(start, end, "\n", meta);
+      return;
+    }
+
+    if(event.inputType === "deleteContentBackward"){
+      event.preventDefault();
+      if(start === end) start = Math.max(0, start - 1);
+      if(start !== end){
+        replaceActiveRange(start, end, "", meta);
+      }else{
+        setCaretToOffset(start);
+        updateStatus("nothing to delete");
+      }
+      return;
+    }
+
+    if(event.inputType === "deleteContentForward"){
+      event.preventDefault();
+      if(start === end) end = Math.min(toChars(committedText).length, end + 1);
+      if(start !== end){
+        replaceActiveRange(start, end, "", meta);
+      }else{
+        setCaretToOffset(start);
+        updateStatus("nothing to delete");
+      }
+      return;
+    }
+
+    if(event.inputType === "insertFromPaste"){
+      event.preventDefault();
+      const text = event.dataTransfer?.getData("text/plain") || "";
+      replaceActiveRange(start, end, text, meta);
+    }
+  });
+
+  input.addEventListener("paste", (event) => {
+    event.preventDefault();
+    const {start, end} = getSelectionOffsets();
+    const text = event.clipboardData?.getData("text/plain") || "";
+    replaceActiveRange(start, end, text, {
+      imeCommit:false,
+      inputType:"insertFromPaste",
+      pauseDelta:latestCommitToKeyDelta,
+      autoRepeat:false
+    });
+  });
+
+  // ---------- IME-safe event pipeline ----------
+  input.addEventListener("compositionstart", () => {
+    isComposing = true;
+    imeCommitPending = false;
+    compositionKeyDeltas = [];
+    compositionStartCaret = getSelectionOffsets().start;
+    compositionStartDelta = Number.isFinite(latestCommitToKeyDelta)
+      ? latestCommitToKeyDelta
+      : Math.max(0, performance.now() - lastCommitTime);
+    updateStatus("compositionstart — temporary text ignored");
+  });
+
+  input.addEventListener("compositionupdate", () => {
+    updateStatus("compositionupdate — candidate/preedit ignored");
+  });
+
+  input.addEventListener("compositionend", (event) => {
+    isComposing = false;
+    imeCommitPending = true;
+    updateStatus("compositionend — waiting for final DOM value");
+
+    clearTimeout(imeTimer);
+    imeTimer = setTimeout(() => {
+      const text = event.data || "";
+      replaceActiveRange(compositionStartCaret, compositionStartCaret, text, {
+        imeCommit:true,
+        pauseDelta:compositionStartDelta,
+        reason:"final IME candidate committed"
+      });
+      imeCommitPending = false;
+      compositionKeyDeltas = [];
+      updateStatus("IME candidate committed once");
+    }, 0);
+  });
+
+  input.addEventListener("input", (event) => {
+    if(
+      isComposing ||
+      event.isComposing ||
+      imeCommitPending ||
+      event.inputType === "insertCompositionText" ||
+      event.inputType === "deleteCompositionText"
+    ){
+      updateStatus(`ignored temporary input: ${event.inputType || "composition"}`);
+      return;
+    }
+
+    const nativeText = getEditableTextFromDom();
+    const activeText = getActiveText();
+
+    if(nativeText !== activeText){
+      const change = diffText(activeText, nativeText);
+      const insertedText = change.added.join("");
+      const expandedText = expandQuestionMarks(insertedText);
+      const newText =
+        activeText.slice(0, change.start) +
+        expandedText +
+        activeText.slice(change.start + change.removed.length);
+
+      applyChange(newText, {
+        imeCommit:false,
+        inputType:event.inputType || "input",
+        pauseDelta:latestCommitToKeyDelta,
+        autoRepeat:latestKeyWasAutoRepeat,
+        caretOffset:change.start + toChars(expandedText).length
+      });
+      return;
+    }
+
+    render();
+    setCaretToOffset(caretOffset);
+    updateStatus(`ignored native input: ${event.inputType || "input"}`);
+  });
+
+  clearBtn.addEventListener("click", () => {
+    clearTimeout(imeTimer);
+    model = [];
+    committedText = "";
+    isComposing = false;
+    imeCommitPending = false;
+    compositionKeyDeltas = [];
+    caretOffset = 0;
+    compositionStartCaret = 0;
+    latestKeyDelta = null;
+    latestCommitToKeyDelta = null;
+    compositionStartDelta = null;
+    latestKeyWasAutoRepeat = false;
+    currentFontSize = MIN_FONT_SIZE;
+    lastKeyTime = null;
+    lastCommitTime = performance.now();
+    render();
+    updateStatus("cleared");
+    input.focus();
+  });
+
+  render();
+  updateStatus("ready");
+})();
+</script>
+
+
+</body></html>
